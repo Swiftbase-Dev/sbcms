@@ -1,5 +1,5 @@
 import { FastifyInstance, FastifyRequest, FastifyReply } from "fastify";
-import { db } from "swiftbase-admin-sdk";
+import { db } from "@swiftbaseio/admin-sdk";
 import { createRequire } from "module";
 const require = createRequire(import.meta.url);
 

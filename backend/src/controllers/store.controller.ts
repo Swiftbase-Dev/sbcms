@@ -1,10 +1,11 @@
 import { FastifyInstance, FastifyRequest, FastifyReply } from "fastify";
-import { db, Storage } from "swiftbase-admin-sdk";
+import { db, Storage } from "@swiftbaseio/admin-sdk";
 import type { CMSProduct, CMSSettings, CMSPurchase, AffiliateLink, ShippingAddress, OrderItem, CustomOrderField } from "swiftbase-cms-shared";
 import Stripe from "stripe";
 import { getCartDrawerAndScriptHtml } from "./cart.helper.js";
 import { sendPostmarkEmail, formatShippingNotificationEmail, formatOrderConfirmationEmail, formatNewOrderAdminNotificationEmail } from "./email.helper.js";
 import { rebuildAllPublishedPages } from "./page.controller.js";
+import { getStorage } from "../storage.helper.js";
 
 const database = db(process.env.SWIFTBASE_DATABASE_NAME || "cms");
 
@@ -65,7 +66,7 @@ export async function rebuildStoreSite() {
   const rawProducts = productsRes.data || [];
   const products: CMSProduct[] = rawProducts.map(normalizeProduct);
 
-  const storage = new Storage({ bucket: process.env.SWIFTBASE_STORAGE_BUCKET! });
+  const storage = await getStorage();
 
   // Fetch settings to check navbar, footer, favicon, styles
   let settings: any = { isBlogEnabled: false, isStoreEnabled: true, siteTitle: "SBCMS" };
@@ -146,6 +147,13 @@ export async function rebuildStoreSite() {
     <h1 class="text-5xl font-black mb-8 tracking-tighter">Products</h1>
     <div class="grid gap-8 sm:grid-cols-2 lg:grid-cols-3">
       ${products
+        .filter((p: CMSProduct) => {
+          const cat = (p.category || "").trim().toLowerCase();
+          if (cat === "bracelets" && (!p.inStock || (p.stockQuantity !== null && p.stockQuantity !== undefined && p.stockQuantity <= 0))) {
+            return false;
+          }
+          return true;
+        })
         .map(
           (p: CMSProduct) => {
             const imgUrl = p.images && p.images.length > 0 ? p.images[0] : "";
@@ -828,6 +836,19 @@ export function registerStoreRoutes(app: FastifyInstance) {
     }
   });
 
+  app.get("/products/:id", async (request: FastifyRequest<{ Params: { id: string } }>, reply) => {
+    try {
+      const { id } = request.params;
+      const res = await database("cms_products").where("id", id).execute();
+      if (!res.data || res.data.length === 0) {
+        return reply.status(404).send({ message: "Product not found" });
+      }
+      return reply.send(normalizeProduct(res.data[0]));
+    } catch (err: any) {
+      return reply.status(500).send({ message: err.message });
+    }
+  });
+
   app.post("/products", async (request: FastifyRequest<{ Body: Partial<CMSProduct> }>, reply) => {
     try {
       const body = request.body;
@@ -1260,6 +1281,34 @@ export function registerStoreRoutes(app: FastifyInstance) {
           }
         }
 
+        // Deduct inventory and update inStock status
+        try {
+          for (const item of items) {
+            if (!item.productId) continue;
+            const pRes = await database("cms_products").where("id", item.productId).execute();
+            if (pRes.data && pRes.data[0]) {
+              const currentProd = pRes.data[0];
+              const qtyPurchased = Number(item.quantity) || 1;
+              if (currentProd.stockQuantity !== null && currentProd.stockQuantity !== undefined) {
+                const currentQty = Number(currentProd.stockQuantity);
+                const newQty = Math.max(0, currentQty - qtyPurchased);
+                const updates: any = {
+                  stockQuantity: newQty,
+                  updatedAt: new Date().toISOString()
+                };
+                if (newQty === 0) {
+                  updates.inStock = false;
+                }
+                await database("cms_products").where("id", item.productId).update(updates).execute();
+              }
+            }
+          }
+          await rebuildStoreSite().catch(() => {});
+          rebuildAllPublishedPages().catch(() => {});
+        } catch (stockErr: any) {
+          app.log.warn(`Inventory deduction warning: ${stockErr.message}`);
+        }
+
         // Check if Postmark confirmation email should be sent
         try {
           const settingsRes = await database("cms_settings").execute();
@@ -1298,7 +1347,7 @@ export function registerStoreRoutes(app: FastifyInstance) {
 
               // Fetch all users in current project via Swiftbase Identity API
               try {
-                const { getAccessToken } = await import("swiftbase-admin-sdk");
+                const { getAccessToken } = await import("@swiftbaseio/admin-sdk");
                 const currentToken = await getAccessToken();
                 const baseUrl = (process.env.SWIFTBASE_BASE_URL || "https://api.swiftbase.io").replace(/\/$/, "");
                 const projectId = process.env.SWIFTBASE_PROJECT_ID || "author-sites";

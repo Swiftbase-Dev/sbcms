@@ -1,5 +1,5 @@
 import { FastifyInstance, FastifyRequest, FastifyReply } from "fastify";
-import { ai, setAccessToken } from "swiftbase-admin-sdk";
+import { ai, setAccessToken } from "@swiftbaseio/admin-sdk";
 
 export function registerAIRoutes(app: FastifyInstance) {
   app.post("/ai/design", async (request: FastifyRequest<{ Body: { prompt: string, currentHtml?: string, currentCss?: string } }>, reply) => {
@@ -57,6 +57,15 @@ Analyze the current HTML and CSS layout. If the user's prompt asks to modify, ed
           }
         } catch (err) {
           app.log.warn(err, "Swiftbase AI completions request failed, using mock layouts");
+        } finally {
+          const serviceId = (process.env.SWIFTBASE_SERVICE_ID || "").trim();
+          const serviceKey = (process.env.SWIFTBASE_SERVICE_KEY || "").trim();
+          if (serviceId && serviceKey) {
+            const { login } = await import("@swiftbaseio/admin-sdk");
+            await login(serviceId, serviceKey).catch((loginErr) => {
+              app.log.warn(loginErr, "Failed to restore service token after AI completion");
+            });
+          }
         }
       }
 

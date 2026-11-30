@@ -1,7 +1,8 @@
 import { FastifyInstance, FastifyRequest, FastifyReply } from "fastify";
-import { db, Storage } from "swiftbase-admin-sdk";
+import { db, Storage } from "@swiftbaseio/admin-sdk";
 import type { CMSPost } from "swiftbase-cms-shared";
 import { rebuildAllPublishedPages } from "./page.controller.js";
+import { getStorage } from "../storage.helper.js";
 
 const database = db(process.env.SWIFTBASE_DATABASE_NAME || "cms");
 
@@ -33,7 +34,7 @@ export async function rebuildBlogSite() {
     return timeB - timeA;
   });
 
-  const storage = new Storage({ bucket: process.env.SWIFTBASE_STORAGE_BUCKET! });
+  const storage = await getStorage();
 
   // Fetch settings to check navbar, footer, favicon, links, and styles
   let settings: any = { isBlogEnabled: false, isStoreEnabled: false, siteTitle: "SBCMS" };

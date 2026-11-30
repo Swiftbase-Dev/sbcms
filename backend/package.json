@@ -17,7 +17,7 @@
     "fastify": "^5.8.5",
     "jimp": "^1.6.1",
     "stripe": "^15.12.0",
-    "swiftbase-admin-sdk": "file:../../../admin-sdk",
+    "@swiftbaseio/admin-sdk": "^1.0.9",
     "swiftbase-cms-shared": "file:../shared"
   },
   "devDependencies": {

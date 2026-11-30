@@ -1,7 +1,6 @@
 import { FastifyInstance, FastifyRequest, FastifyReply } from "fastify";
-import fs from "fs";
 import path from "path";
-import { db } from "swiftbase-admin-sdk";
+import { db } from "@swiftbaseio/admin-sdk";
 import type { CMSExtension } from "swiftbase-cms-shared";
 import {
   fetchGitManifest,
@@ -9,6 +8,7 @@ import {
   deleteExtensionBundle,
 } from "./extension.engine.js";
 import { sendPostmarkEmail } from "./email.helper.js";
+import { getStorage } from "../storage.helper.js";
 
 
 function getDb() {
@@ -196,7 +196,7 @@ export function registerExtensionRoutes(app: FastifyInstance) {
     }
   });
 
-  // 6. Serve extension static assets (scripts, styles, icons) from Object Storage or local fallback
+  // 6. Serve extension static assets (scripts, styles, icons) exclusively from Object Storage
   app.get("/extensions/:id/assets/*", async (
     request: FastifyRequest<{ Params: { id: string; "*": string } }>,
     reply: FastifyReply
@@ -208,35 +208,8 @@ export function registerExtensionRoutes(app: FastifyInstance) {
         return reply.status(404).send({ message: "Asset path is required" });
       }
 
-      // 1. Check local directory fallback (for development / local extensions)
-      const possibleLocalPaths = [
-        path.resolve(process.cwd(), "../extensions", id, assetPath),
-        path.resolve(process.cwd(), "../../extensions", id, assetPath),
-        path.resolve("/Users/bchiappetta/Projects/swiftbase/extensions", id, assetPath),
-      ];
-
-      for (const p of possibleLocalPaths) {
-        if (fs.existsSync(p) && fs.statSync(p).isFile()) {
-          const content = fs.readFileSync(p);
-          const ext = path.extname(p).toLowerCase();
-          const contentType =
-            ext === ".js" ? "application/javascript" :
-            ext === ".css" ? "text/css" :
-            ext === ".json" ? "application/json" :
-            ext === ".svg" ? "image/svg+xml" :
-            "application/octet-stream";
-
-          reply.header("Content-Type", contentType);
-          reply.header("Cache-Control", "no-cache");
-          return reply.send(content);
-        }
-      }
-
-      // 2. Fetch from Object Storage
-      const { Storage } = await import("swiftbase-admin-sdk");
-      const bucket = process.env.SWIFTBASE_STORAGE_BUCKET || "swiftbase-cms-storage";
-      const endpoint = `${(process.env.SWIFTBASE_URL || process.env.SWIFTBASE_BASE_URL || process.env.SWIFTBASE_API_URL || "https://api.swiftbase.io").replace(/\/$/, "")}/storage`;
-      const storage = new Storage({ bucket, endpoint });
+      // Fetch exclusively from Object Storage
+      const storage = await getStorage();
 
       const storageKey = `extensions/${id}/${assetPath}`;
       const obj = await storage.getObject(storageKey);
@@ -248,14 +221,94 @@ export function registerExtensionRoutes(app: FastifyInstance) {
         ext === ".css" ? "text/css" :
         ext === ".json" ? "application/json" :
         ext === ".svg" ? "image/svg+xml" :
+        ext === ".epub" ? "application/epub+zip" :
+        ext === ".pdf" ? "application/pdf" :
+        ext === ".mobi" ? "application/x-mobipocket-ebook" :
+        ext === ".azw3" ? "application/vnd.amazon.ebook" :
         obj.headers.get("Content-Type") || "application/octet-stream";
 
       reply.header("Content-Type", contentType);
       reply.header("Cache-Control", "no-cache");
+      const dl = (request.query as any)?.dl;
+      if (dl || ext === ".epub" || ext === ".pdf" || ext === ".mobi" || ext === ".azw3") {
+        const downloadFilename = path.basename(assetPath);
+        reply.header("Content-Disposition", `attachment; filename="${downloadFilename}"`);
+      }
       return reply.send(Buffer.from(buffer));
     } catch (err: any) {
       request.log.warn(`Extension asset not found (${request.params.id}): ${err.message}`);
       return reply.status(404).send({ message: "Asset not found" });
+    }
+  });
+
+  // 6b. Upload extension binary file to Object Storage (Permission: storage:upload)
+  app.post("/extensions/:id/storage/upload", async (
+    request: FastifyRequest<{
+      Params: { id: string };
+      Body: {
+        fileName: string;
+        contentType?: string;
+        base64: string;
+        subPath?: string;
+      };
+    }>,
+    reply: FastifyReply
+  ) => {
+    try {
+      const { id } = request.params;
+      const { fileName, contentType, base64, subPath } = request.body || {};
+
+      if (!fileName || !base64) {
+        return reply.status(400).send({ message: "fileName and base64 content are required" });
+      }
+
+      const database = getDb();
+      const extRes = await database("cms_extensions").where({ id }).execute();
+      if (!extRes.data || extRes.data.length === 0) {
+        return reply.status(404).send({ message: "Extension not found" });
+      }
+
+      const ext = normalizeExtension(extRes.data[0]);
+      if (!ext.enabled) {
+        return reply.status(403).send({ message: "Extension is disabled" });
+      }
+
+      const permissions = ext.permissions || [];
+      if (!permissions.includes("storage:upload")) {
+        return reply.status(403).send({
+          message: "Extension does not have the 'storage:upload' permission declared in its manifest.",
+        });
+      }
+
+      const safeFileName = fileName.replace(/[^a-zA-Z0-9.\-_]/g, "_");
+      const cleanSubPath = (subPath || "").replace(/[^a-zA-Z0-9.\-_/]/g, "").replace(/^\/+|\/+$/g, "");
+      const relativeAssetPath = cleanSubPath ? `files/${cleanSubPath}/${safeFileName}` : `files/${safeFileName}`;
+      const targetStorageKey = `extensions/${id}/${relativeAssetPath}`;
+
+      const storage = await getStorage();
+
+      const buffer = Buffer.from(base64, "base64");
+      const detectedExt = path.extname(safeFileName).toLowerCase();
+      const mime = contentType || (
+        detectedExt === ".epub" ? "application/epub+zip" :
+        detectedExt === ".pdf" ? "application/pdf" :
+        detectedExt === ".mobi" ? "application/x-mobipocket-ebook" :
+        detectedExt === ".azw3" ? "application/vnd.amazon.ebook" :
+        "application/octet-stream"
+      );
+
+      await storage.putObject(targetStorageKey, buffer, { contentType: mime });
+
+      const fileUrl = `/api/extensions/${id}/assets/${relativeAssetPath}`;
+      return reply.send({
+        success: true,
+        fileName: safeFileName,
+        fileSizeBytes: buffer.length,
+        fileUrl,
+      });
+    } catch (err: any) {
+      request.log.error(err, `Failed to upload extension file: ${err.message}`);
+      return reply.status(500).send({ message: err.message || "Failed to upload file" });
     }
   });
 

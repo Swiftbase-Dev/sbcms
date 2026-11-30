@@ -1,7 +1,8 @@
 import { FastifyInstance, FastifyRequest, FastifyReply } from "fastify";
-import { db, Storage, getProfile } from "swiftbase-admin-sdk";
+import { db, Storage, getProfile } from "@swiftbaseio/admin-sdk";
 import type { CMSPage, CMSSettings, CMSProduct } from "swiftbase-cms-shared";
 import { getCartDrawerAndScriptHtml } from "./cart.helper.js";
+import { getStorage } from "../storage.helper.js";
 
 const database = db(process.env.SWIFTBASE_DATABASE_NAME || "cms");
 
@@ -89,14 +90,19 @@ export function registerPageRoutes(app: FastifyInstance) {
   });
 
   // --- Profile & Auth ---
+  const getApiBaseUrl = () => (process.env.SWIFTBASE_BASE_URL || process.env.SWIFTBASE_URL || process.env.SWIFTBASE_API_URL || "https://api.swiftbase.io").replace(/\/$/, "");
+
   app.get("/profile", async (request, reply) => {
     try {
       const authHeader = request.headers.authorization;
       if (!authHeader) return reply.code(401).send({ message: "Unauthorized" });
-      const token = authHeader.split(" ")[1];
-      const { setAccessToken } = await import("swiftbase-admin-sdk");
-      setAccessToken(token);
-      const profile = await getProfile();
+      const apiRes = await fetch(`${getApiBaseUrl()}/api/me`, {
+        headers: { Authorization: authHeader },
+      });
+      if (!apiRes.ok) {
+        return reply.code(apiRes.status).send({ message: "Unauthorized" });
+      }
+      const profile = await apiRes.json();
       return reply.send(profile);
     } catch (err: any) {
       return reply.code(401).send({ message: "Unauthorized", error: err.message });
@@ -106,13 +112,20 @@ export function registerPageRoutes(app: FastifyInstance) {
   app.put("/profile", async (request: FastifyRequest<{ Body: { firstName: string; lastName: string; email: string } }>, reply) => {
     try {
       const { firstName, lastName, email } = request.body;
-      const { updateProfile } = await import("swiftbase-admin-sdk");
       const authHeader = request.headers.authorization;
       if (!authHeader) return reply.code(401).send({ message: "Unauthorized" });
-      const token = authHeader.split(" ")[1];
-      const { setAccessToken } = await import("swiftbase-admin-sdk");
-      setAccessToken(token);
-      await updateProfile({ firstName, lastName });
+      const apiRes = await fetch(`${getApiBaseUrl()}/api/me`, {
+        method: "PUT",
+        headers: {
+          Authorization: authHeader,
+          "Content-Type": "application/json",
+        },
+        body: JSON.stringify({ firstName, lastName, email }),
+      });
+      if (!apiRes.ok) {
+        const errData = await apiRes.json().catch(() => ({}));
+        return reply.code(apiRes.status).send(errData);
+      }
       return reply.send({ success: true });
     } catch (err: any) {
       return reply.code(500).send({ message: err.message });
@@ -122,14 +135,21 @@ export function registerPageRoutes(app: FastifyInstance) {
   app.post("/profile/password", async (request: FastifyRequest<{ Body: { oldPassword?: string; newPassword?: string } }>, reply) => {
     try {
       const { oldPassword, newPassword } = request.body;
-      const { changePassword } = await import("swiftbase-admin-sdk");
       const authHeader = request.headers.authorization;
       if (!authHeader) return reply.code(401).send({ message: "Unauthorized" });
-      const token = authHeader.split(" ")[1];
-      const { setAccessToken } = await import("swiftbase-admin-sdk");
-      setAccessToken(token);
       if (oldPassword && newPassword) {
-        await changePassword({ currentPassword: oldPassword, newPassword });
+        const apiRes = await fetch(`${getApiBaseUrl()}/api/users/change-password`, {
+          method: "POST",
+          headers: {
+            Authorization: authHeader,
+            "Content-Type": "application/json",
+          },
+          body: JSON.stringify({ currentPassword: oldPassword, newPassword }),
+        });
+        if (!apiRes.ok) {
+          const errData = await apiRes.json().catch(() => ({}));
+          return reply.code(apiRes.status).send(errData);
+        }
       }
       return reply.send({ success: true });
     } catch (err: any) {
@@ -500,8 +520,7 @@ export function registerPageRoutes(app: FastifyInstance) {
       const compiledHtml = await compilePageHtml(page, settings);
 
       // Upload using pre-signed Storage SDK
-      const endpoint = `${(process.env.SWIFTBASE_URL || process.env.SWIFTBASE_API_URL || "https://api.swiftbase.io").replace(/\/$/, "")}/storage`;
-      const storage = new Storage({ bucket: process.env.SWIFTBASE_STORAGE_BUCKET!, endpoint });
+      const storage = await getStorage();
       const targetKey = page.slug === "home" ? "index.html" : `${page.slug}/index.html`;
       await storage.putObject(targetKey, compiledHtml, { contentType: "text/html" });
 
@@ -606,8 +625,7 @@ export async function rebuildAllPublishedPages() {
   const rawSettings = settingsRes.data[0];
   const settings = rawSettings ? normalizeSettings(rawSettings) : { isBlogEnabled: false, isStoreEnabled: false, siteTitle: "SBCMS" } as any;
 
-  const endpoint = `${(process.env.SWIFTBASE_URL || process.env.SWIFTBASE_API_URL || "https://api.swiftbase.io").replace(/\/$/, "")}/storage`;
-  const storage = new Storage({ bucket: process.env.SWIFTBASE_STORAGE_BUCKET!, endpoint });
+  const storage = await getStorage();
 
   for (const rawPage of pagesRes.data) {
     const page = normalizePage(rawPage);
@@ -735,8 +753,12 @@ async function injectDynamicBlocks(html: string): Promise<string> {
 
       // Strict server-side hidden default filter enforcement
       let candidateProducts = rawProducts.filter(p => {
-        if (defaultInStockOnly && !p.inStock) return false;
         const cat = (p.category || "").trim().toLowerCase();
+        // Bracelets are unique one-of-a-kind items: never show out of stock bracelets
+        if (cat === "bracelets" && (!p.inStock || (p.stockQuantity !== null && p.stockQuantity <= 0))) {
+          return false;
+        }
+        if (defaultInStockOnly && !p.inStock) return false;
         if (defaultCategory && cat !== defaultCategory) return false;
         if (defaultExcludeCategory && cat === defaultExcludeCategory) return false;
         return true;

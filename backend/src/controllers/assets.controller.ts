@@ -1,18 +1,9 @@
 import { FastifyInstance, FastifyRequest, FastifyReply } from "fastify";
-import { Storage } from "swiftbase-admin-sdk";
 import { Jimp } from "jimp";
-
-function getStorageInstance() {
-  const bucket = process.env.SWIFTBASE_STORAGE_BUCKET;
-  if (!bucket) {
-    throw new Error("SWIFTBASE_STORAGE_BUCKET environment variable is required");
-  }
-  const endpoint = `${(process.env.SWIFTBASE_URL || process.env.SWIFTBASE_API_URL || "https://api.swiftbase.io").replace(/\/$/, "")}/storage`;
-  return new Storage({ bucket, endpoint });
-}
+import { getStorage } from "../storage.helper.js";
 
 export async function generateMissingThumbnails() {
-  const storage = getStorageInstance();
+  const storage = await getStorage();
   
   try {
     const result = await storage.listObjects({ prefix: "assets/" });
@@ -85,7 +76,7 @@ export function registerAssetRoutes(app: FastifyInstance) {
   // List all uploaded assets
   app.get("/assets", async (request, reply) => {
     try {
-      const storage = getStorageInstance();
+      const storage = await getStorage();
       const result = await storage.listObjects({ prefix: "assets/" });
       
       const rawItems: any[] = Array.isArray(result) 
@@ -128,14 +119,58 @@ export function registerAssetRoutes(app: FastifyInstance) {
       const safeName = name.replace(/[^a-zA-Z0-9.\-_]/g, "_");
       const targetKey = `assets/${safeName}`;
 
-      const buffer = Buffer.from(base64, "base64");
-      const storage = getStorageInstance();
-      await storage.putObject(targetKey, buffer, { contentType: contentType || "application/octet-stream" });
+      let buffer = Buffer.from(base64, "base64");
+      let finalContentType = contentType || "application/octet-stream";
+      let autoThumbBuffer: Buffer | null = thumbBase64 ? Buffer.from(thumbBase64, "base64") : null;
 
-      // Save thumbnail if provided
-      if (thumbBase64) {
-        const thumbBuffer = Buffer.from(thumbBase64, "base64");
-        await storage.putObject(`assets/thumb_${safeName}`, thumbBuffer, { contentType: "image/jpeg" });
+      // Automatically optimize web images & generate thumbnails if needed
+      const isRasterImage = /\.(jpe?g|png|webp)$/i.test(safeName) || (contentType && /^image\/(jpeg|png|webp)/i.test(contentType));
+      if (isRasterImage) {
+        try {
+          const image = await Jimp.read(buffer);
+          const origW = image.width;
+          const origH = image.height;
+          const MAX_DIM = 1920;
+
+          // If image is larger than 1920px, downscale proportionally to conserve bandwidth
+          if (origW > MAX_DIM || origH > MAX_DIM) {
+            let targetW = MAX_DIM;
+            let targetH = MAX_DIM;
+            if (origW > origH) {
+              targetH = Math.round((origH * MAX_DIM) / origW);
+            } else {
+              targetW = Math.round((origW * MAX_DIM) / origH);
+            }
+            image.resize({ w: targetW, h: targetH });
+            const mime = finalContentType.includes("png") ? "image/png" : "image/jpeg";
+            buffer = Buffer.from(await image.getBuffer(mime));
+          }
+
+          // Generate thumbnail if missing
+          if (!autoThumbBuffer) {
+            const thumbImg = image.clone();
+            const THUMB_DIM = 256;
+            let tW = THUMB_DIM;
+            let tH = THUMB_DIM;
+            if (thumbImg.width > thumbImg.height) {
+              tH = Math.round((thumbImg.height * THUMB_DIM) / thumbImg.width) || 1;
+            } else {
+              tW = Math.round((thumbImg.width * THUMB_DIM) / thumbImg.height) || 1;
+            }
+            thumbImg.resize({ w: tW, h: tH });
+            autoThumbBuffer = Buffer.from(await thumbImg.getBuffer("image/jpeg"));
+          }
+        } catch (jimpErr: any) {
+          request.log.warn(`[Asset Upload] Jimp optimization skipped for ${safeName}: ${jimpErr.message}`);
+        }
+      }
+
+      const storage = await getStorage();
+      await storage.putObject(targetKey, buffer, { contentType: finalContentType });
+
+      // Save thumbnail
+      if (autoThumbBuffer) {
+        await storage.putObject(`assets/thumb_${safeName}`, autoThumbBuffer, { contentType: "image/jpeg" });
       }
 
       return reply.send({
@@ -160,7 +195,7 @@ export function registerAssetRoutes(app: FastifyInstance) {
       const safeName = name.replace(/[^a-zA-Z0-9.\-_]/g, "_");
       const targetKey = `assets/${safeName}`;
 
-      const storage = getStorageInstance();
+      const storage = await getStorage();
       await storage.deleteObject(targetKey);
       
       // Attempt thumbnail deletion silently

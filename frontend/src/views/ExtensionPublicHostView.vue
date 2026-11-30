@@ -98,18 +98,23 @@ const resolvePublicRoute = async () => {
     pageTitle.value = matchedRoute.title;
     extensionName.value = matchedExt.name;
 
-    // Load bundle script
-    const scriptUrl = `/api/extensions/${matchedExt.id}/assets/${matchedRoute.script.replace(/^\//, '')}`;
+    // Load bundle script with version/timestamp cache busting
+    const versionParam = matchedExt.version || matchedExt.updatedAt || Date.now();
+    const scriptBase = `/api/extensions/${matchedExt.id}/assets/${matchedRoute.script.replace(/^\//, '')}`;
+    const scriptUrl = `${scriptBase}?v=${versionParam}`;
     await new Promise<void>((resolve, reject) => {
-      const existing = document.querySelector(`script[data-ext-script="${scriptUrl}"]`);
+      const existing = document.querySelector(`script[data-ext-script="${scriptBase}"]`);
       if (existing) {
-        resolve();
-        return;
+        if (existing.getAttribute("src") === scriptUrl) {
+          resolve();
+          return;
+        }
+        existing.remove();
       }
       const script = document.createElement("script");
       script.type = "module";
       script.src = scriptUrl;
-      script.dataset.extScript = scriptUrl;
+      script.dataset.extScript = scriptBase;
       script.onload = () => resolve();
       script.onerror = () => reject(new Error(`Failed to load component script: ${scriptUrl}`));
       document.head.appendChild(script);

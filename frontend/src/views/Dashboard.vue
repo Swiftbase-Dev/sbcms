@@ -62,18 +62,13 @@
         </div>
       </div>
 
-      <!-- Country / Geo Statistics -->
-      <div class="card bg-white dark:bg-slate-900 border border-base-200 p-6 rounded-3xl shadow-xl">
-        <h3 class="font-bold text-sm mb-4 uppercase tracking-widest opacity-60">Visitor Origins (Choropleth List)</h3>
-        <div class="max-h-60 overflow-y-auto space-y-3">
-          <div v-for="(count, country) in splits.countries" :key="country" class="flex justify-between items-center text-xs font-bold border-b border-slate-100 dark:border-slate-800 pb-2">
-            <span class="flex items-center gap-2">
-              <span class="w-2 h-2 rounded-full bg-primary"></span>
-              <span>{{ country }}</span>
-            </span>
-            <span>{{ count }} views</span>
-          </div>
+      <!-- Country / Geo Statistics Choropleth Map -->
+      <div class="card bg-white dark:bg-slate-900 border border-base-200 p-6 rounded-3xl shadow-xl md:col-span-2 lg:col-span-3">
+        <div class="flex justify-between items-center mb-4">
+          <h3 class="font-bold text-sm uppercase tracking-widest opacity-60">Visitor Origins</h3>
+          <span class="badge badge-sm badge-ghost font-mono text-[10px] font-bold">Choropleth Map</span>
         </div>
+        <ChoroplethMap :data="splits.countries" :total-views="stats.pageviews" />
       </div>
     </div>
 
@@ -103,6 +98,7 @@
 
 <script setup lang="ts">
 import { ref, onMounted } from "vue";
+import ChoroplethMap from "../components/ChoroplethMap.vue";
 
 const isLoading = ref(false);
 const stats = ref({ pageviews: 0, sessions: 0, purchases: 0, revenue: 0 });

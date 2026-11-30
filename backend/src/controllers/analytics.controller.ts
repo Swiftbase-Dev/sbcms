@@ -1,5 +1,5 @@
 import { FastifyInstance, FastifyRequest, FastifyReply } from "fastify";
-import { db } from "swiftbase-admin-sdk";
+import { db } from "@swiftbaseio/admin-sdk";
 import type { AnalyticsEventPayload } from "swiftbase-cms-shared";
 
 const database = db(process.env.SWIFTBASE_DATABASE_NAME || "cms");

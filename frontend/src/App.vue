@@ -241,7 +241,7 @@
 <script setup lang="ts">
 import { ref, onMounted, watch, computed } from "vue";
 import { useRoute, useRouter } from "vue-router";
-import { logout } from "swiftbase-sdk";
+import { logout } from "@swiftbaseio/sdk";
 
 const router = useRouter();
 
@@ -362,8 +362,16 @@ const handleLogout = async () => {
     try {
       await logout();
     } catch (err) {
-      console.error("Logout failed:", err);
-      window.location.href = "/admin/";
+      console.warn("Remote logout encountered an error, clearing local session:", err);
+      if (typeof window !== "undefined") {
+        if (window.sessionStorage) window.sessionStorage.clear();
+        if (window.localStorage) {
+          // Clear any auth tokens or cached state
+          window.localStorage.removeItem("auth_token");
+          window.localStorage.removeItem("user");
+        }
+        window.location.href = "/admin/";
+      }
     }
   }
 };
@@ -378,9 +386,11 @@ onMounted(() => {
     if (activeTheme.value === "auto") applyTheme("auto");
   });
 
-  fetchSettings();
-  fetchProfile();
-  loadInstalledExtensions();
+  if (!isPublicRoute.value) {
+    fetchSettings();
+    fetchProfile();
+    loadInstalledExtensions();
+  }
 
   // Listen for Cmd+K / Ctrl+K to open search modal, and Esc to close
   window.addEventListener("keydown", (e) => {
@@ -396,9 +406,11 @@ onMounted(() => {
 
 // Watch settings updates when moving routes
 watch(() => route.path, () => {
-  fetchSettings();
-  fetchProfile();
-  loadInstalledExtensions();
+  if (!isPublicRoute.value) {
+    fetchSettings();
+    fetchProfile();
+    loadInstalledExtensions();
+  }
 });
 
 // Global Search state and actions

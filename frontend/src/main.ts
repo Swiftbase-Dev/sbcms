@@ -2,7 +2,7 @@ import { createApp } from "vue";
 import { createPinia } from "pinia";
 import App from "./App.vue";
 import { router } from "./router/index.js";
-import { initializeSdk, isLoggedIn, handleRedirectCallback, loginWithRedirect, getAccessToken } from "swiftbase-sdk";
+import { initializeSdk, isLoggedIn, handleRedirectCallback, loginWithRedirect, getAccessToken } from "@swiftbaseio/sdk";
 import "./style.css";
 
 import { library } from "@fortawesome/fontawesome-svg-core";
@@ -99,8 +99,8 @@ const bootstrap = async () => {
   }
 
 
-  // Intercept fetch requests to automatically append access token headers
-  const token = await getAccessToken();
+  // Intercept fetch requests to automatically append access token headers (skip silent iframe refresh on public routes)
+  const token = isPublicPath ? null : await getAccessToken();
   if (token) {
     const originalFetch = window.fetch;
     window.fetch = function (input, init) {

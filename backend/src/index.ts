@@ -5,7 +5,7 @@ import formbody from "@fastify/formbody";
 import fastifyStatic from "@fastify/static";
 import path from "path";
 import { fileURLToPath } from "url";
-import { initializeSdk, login, db, Storage } from "swiftbase-admin-sdk";
+import { initializeSdk, login, db, Storage } from "@swiftbaseio/admin-sdk";
 
 import { registerPageRoutes } from "./controllers/page.controller.js";
 import { registerBlogRoutes, rebuildBlogSite } from "./controllers/blog.controller.js";
@@ -16,7 +16,9 @@ import { registerAssetRoutes } from "./controllers/assets.controller.js";
 import { registerSearchRoutes } from "./controllers/search.controller.js";
 import { registerCommentRoutes } from "./controllers/comments.controller.js";
 import { registerExtensionRoutes } from "./controllers/extension.controller.js";
-
+import { cmsTables } from "./db/schemas.js";
+import { getStorage } from "./storage.helper.js";
+import { Jimp } from "jimp";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 
@@ -45,380 +47,30 @@ async function start() {
       await login(serviceId, serviceKey);
       app.log.info("Swiftbase SDK successfully logged in as Service");
 
-      // Auto-initialize databases and tables
+      // Auto-initialize databases and tables using declarative zero-SQL migrations
       const dbName = cleanEnvVar(process.env.SWIFTBASE_DATABASE_NAME) || "cms";
-      const schemaName = dbName.toLowerCase().replace(/[^a-z0-9_]/g, '_');
-      app.log.info(`Initializing database ${dbName} schemas...`);
-
-      const tables = [
-        {
-          dbname: 'cms_settings',
-          name: 'CMS Settings',
-          ddl: `CREATE TABLE IF NOT EXISTS "cms_settings" (
-            "id" VARCHAR(255) PRIMARY KEY,
-            "projectId" VARCHAR(255),
-            "siteTitle" VARCHAR(255),
-            "siteDomain" VARCHAR(255),
-            "isBlogEnabled" BOOLEAN DEFAULT false,
-            "isStoreEnabled" BOOLEAN DEFAULT false,
-            "stripePublishableKey" VARCHAR(255),
-            "stripeWebhookSecret" VARCHAR(255),
-            "postmarkApiToken" VARCHAR(255),
-            "postmarkFromEmail" VARCHAR(255),
-            "postmarkNotifyOnOrder" BOOLEAN DEFAULT true,
-            "postmarkNotifyStaffOnOrder" BOOLEAN DEFAULT true,
-            "adminNotificationEmails" TEXT,
-            "navbarLogo" VARCHAR(255),
-            "navbarLinks" JSONB,
-            "footerText" VARCHAR(255),
-            "footerLinks" JSONB,
-            "faviconUrl" VARCHAR(255),
-            "globalStyles" TEXT,
-            "navbarHtml" TEXT,
-            "navbarCss" TEXT,
-            "navbarComponents" JSONB,
-            "navbarStyles" JSONB,
-            "footerHtml" TEXT,
-            "footerCss" TEXT,
-            "footerComponents" JSONB,
-            "footerStyles" JSONB,
-            "areCommentsEnabledGlobally" BOOLEAN DEFAULT true,
-            "createdAt" VARCHAR(255),
-            "updatedAt" VARCHAR(255)
-          )`
-        },
-        {
-          dbname: 'cms_pages',
-          name: 'CMS Pages',
-          ddl: `CREATE TABLE IF NOT EXISTS "cms_pages" (
-            "id" VARCHAR(255) PRIMARY KEY,
-            "projectId" VARCHAR(255),
-            "slug" VARCHAR(255),
-            "title" VARCHAR(255),
-            "layoutHtml" TEXT,
-            "layoutCss" TEXT,
-            "layoutComponents" JSONB,
-            "layoutStyles" JSONB,
-            "seoMetadata" JSONB,
-            "isPublished" BOOLEAN DEFAULT false,
-            "hasUnpublishedChanges" BOOLEAN DEFAULT false,
-            "createdAt" VARCHAR(255),
-            "updatedAt" VARCHAR(255)
-          )`
-        },
-        {
-          dbname: 'cms_posts',
-          name: 'CMS Posts',
-          ddl: `CREATE TABLE IF NOT EXISTS "cms_posts" (
-            "id" VARCHAR(255) PRIMARY KEY,
-            "projectId" VARCHAR(255),
-            "slug" VARCHAR(255),
-            "title" VARCHAR(255),
-            "content" TEXT,
-            "excerpt" TEXT,
-            "tags" TEXT,
-            "featureImage" TEXT,
-            "status" VARCHAR(50),
-            "seoMetadata" JSONB,
-            "hasUnpublishedChanges" BOOLEAN DEFAULT false,
-            "isPublished" BOOLEAN DEFAULT false,
-            "publishedAt" VARCHAR(255),
-            "createdAt" VARCHAR(255),
-            "updatedAt" VARCHAR(255)
-          )`
-        },
-        {
-          dbname: 'cms_products',
-          name: 'CMS Products',
-          ddl: `CREATE TABLE IF NOT EXISTS "cms_products" (
-            "id" VARCHAR(255) PRIMARY KEY,
-            "projectId" VARCHAR(255),
-            "slug" VARCHAR(255),
-            "name" VARCHAR(255),
-            "description" TEXT,
-            "priceCents" INTEGER,
-            "currency" VARCHAR(10) DEFAULT 'usd',
-            "fileUrl" VARCHAR(255),
-            "imageUrl" VARCHAR(255),
-            "stripePriceId" VARCHAR(255),
-            "stripeProductId" VARCHAR(255),
-            "images" JSONB,
-            "affiliateLinks" JSONB,
-            "category" VARCHAR(255),
-            "sku" VARCHAR(255),
-            "inStock" BOOLEAN DEFAULT true,
-            "stockQuantity" INTEGER,
-            "limitPerOrder" INTEGER,
-            "customOrderFields" JSONB,
-            "isPhysical" BOOLEAN DEFAULT true,
-            "shippingDetails" JSONB,
-            "addOnProductIds" JSONB,
-            "createdAt" VARCHAR(255),
-            "updatedAt" VARCHAR(255)
-          )`
-        },
-        {
-          dbname: 'cms_purchases',
-          name: 'CMS Purchases',
-          ddl: `CREATE TABLE IF NOT EXISTS "cms_purchases" (
-            "id" VARCHAR(255) PRIMARY KEY,
-            "projectId" VARCHAR(255),
-            "productId" VARCHAR(255),
-            "stripeSessionId" VARCHAR(255),
-            "customerEmail" VARCHAR(255),
-            "customerName" VARCHAR(255),
-            "amountTotalCents" INTEGER,
-            "status" VARCHAR(50),
-            "fulfillmentStatus" VARCHAR(50) DEFAULT 'unfulfilled',
-            "trackingNumber" VARCHAR(255),
-            "carrier" VARCHAR(100),
-            "trackingUrl" TEXT,
-            "shippingAddress" JSONB,
-            "items" JSONB,
-            "notes" TEXT,
-            "shippedAt" VARCHAR(255),
-            "createdAt" VARCHAR(255),
-            "updatedAt" VARCHAR(255)
-          )`
-        },
-        {
-          dbname: 'cms_analytics_events',
-          name: 'CMS Analytics Events',
-          ddl: `CREATE TABLE IF NOT EXISTS "cms_analytics_events" (
-            "id" VARCHAR(255) PRIMARY KEY,
-            "path" VARCHAR(255),
-            "referrer" VARCHAR(255),
-            "browser" VARCHAR(255),
-            "operatingSystem" VARCHAR(255),
-            "deviceType" VARCHAR(255),
-            "countryCode" VARCHAR(255),
-            "conversionName" VARCHAR(255),
-            "timestamp" VARCHAR(255),
-            "createdAt" VARCHAR(255)
-          )`
-        },
-        {
-          dbname: 'cms_comments',
-          name: 'CMS Comments',
-          ddl: `CREATE TABLE IF NOT EXISTS "cms_comments" (
-            "id" VARCHAR(255) PRIMARY KEY,
-            "projectId" VARCHAR(255),
-            "postSlug" VARCHAR(255),
-            "authorName" VARCHAR(255),
-            "authorEmail" VARCHAR(255),
-            "content" TEXT,
-            "status" VARCHAR(50) DEFAULT 'approved',
-            "ipAddress" VARCHAR(100),
-            "userAgent" VARCHAR(255),
-            "createdAt" VARCHAR(255),
-            "updatedAt" VARCHAR(255)
-          )`
-        },
-        {
-          dbname: 'cms_extensions',
-          name: 'CMS Extensions',
-          ddl: `CREATE TABLE IF NOT EXISTS "cms_extensions" (
-            "id" VARCHAR(255) PRIMARY KEY,
-            "name" VARCHAR(255),
-            "version" VARCHAR(50),
-            "description" TEXT,
-            "author" VARCHAR(255),
-            "gitUrl" VARCHAR(500),
-            "commitHash" VARCHAR(100),
-            "enabled" BOOLEAN DEFAULT true,
-            "permissions" JSONB,
-            "manifest" JSONB,
-            "settings" JSONB,
-            "createdAt" VARCHAR(255),
-            "updatedAt" VARCHAR(255)
-          )`
-        },
-        {
-          dbname: 'cms_extension_data',
-          name: 'CMS Extension Data',
-          ddl: `CREATE TABLE IF NOT EXISTS "cms_extension_data" (
-            "id" VARCHAR(255) PRIMARY KEY,
-            "extensionId" VARCHAR(255),
-            "collection" VARCHAR(255),
-            "key" VARCHAR(255),
-            "data" JSONB,
-            "createdAt" VARCHAR(255),
-            "updatedAt" VARCHAR(255)
-          )`
-        }
-      ];
-
+      app.log.info("Running declarative zero-SQL migrations for database " + dbName + "...");
 
       const database = db(dbName);
-      if (typeof (database as any).initializeDatabase === "function") {
+      if (typeof database.migrate === "function") {
         let retries = 3;
         while (retries > 0) {
           try {
-            await (database as any).initializeDatabase(tables);
+            await database.migrate("cms_initial_v1", cmsTables);
+            app.log.info("Database schemas and migrations successfully applied.");
             break;
-          } catch (initErr: any) {
+          } catch (migErr: any) {
             retries--;
-            if (retries === 0) throw initErr;
-            app.log.warn(`Database initialization failed (${initErr.message}). Retrying in 5 seconds... (${retries} retries left)`);
-            await new Promise(resolve => setTimeout(resolve, 5000));
+            if (retries === 0) throw migErr;
+            app.log.warn("Database migration failed (" + migErr.message + "). Retrying in 5 seconds... (" + retries + " retries left)");
+            await new Promise((resolve) => setTimeout(resolve, 5000));
           }
         }
-        
-        // Ensure siteDomain and appearance columns are present in pre-existing tables
-        try {
-          if (typeof (database as any).executeSQL === "function") {
-            const safeAddColumn = async (table: string, column: string, typeDef: string) => {
-              try {
-                await (database as any).executeSQL(`ALTER TABLE "${table}" ADD COLUMN "${column}" ${typeDef}`);
-              } catch (colErr: any) {
-                // Ignore "duplicate column name" error in SQLite
-                if (!colErr.message?.includes("duplicate column name")) {
-                  app.log.warn(`Column migration warning for ${table}.${column}: ${colErr.message}`);
-                }
-              }
-            };
-
-            await safeAddColumn("cms_settings", "siteDomain", "VARCHAR(255)");
-            await safeAddColumn("cms_settings", "navbarLogo", "VARCHAR(255)");
-            await safeAddColumn("cms_settings", "navbarLinks", "JSONB");
-            await safeAddColumn("cms_settings", "footerText", "VARCHAR(255)");
-            await safeAddColumn("cms_settings", "footerLinks", "JSONB");
-            await safeAddColumn("cms_settings", "faviconUrl", "VARCHAR(255)");
-            await safeAddColumn("cms_settings", "globalStyles", "TEXT");
-            await safeAddColumn("cms_settings", "navbarHtml", "TEXT");
-            await safeAddColumn("cms_settings", "navbarCss", "TEXT");
-            await safeAddColumn("cms_settings", "navbarComponents", "JSONB");
-            await safeAddColumn("cms_settings", "navbarStyles", "JSONB");
-            await safeAddColumn("cms_settings", "footerHtml", "TEXT");
-            await safeAddColumn("cms_settings", "footerCss", "TEXT");
-            await safeAddColumn("cms_settings", "footerComponents", "JSONB");
-            await safeAddColumn("cms_settings", "footerStyles", "JSONB");
-            await safeAddColumn("cms_settings", "areCommentsEnabledGlobally", "BOOLEAN DEFAULT true");
-            await safeAddColumn("cms_settings", "postmarkApiToken", "VARCHAR(255)");
-            await safeAddColumn("cms_settings", "postmarkFromEmail", "VARCHAR(255)");
-            await safeAddColumn("cms_settings", "postmarkNotifyOnOrder", "BOOLEAN DEFAULT true");
-            await safeAddColumn("cms_settings", "postmarkNotifyStaffOnOrder", "BOOLEAN DEFAULT true");
-            await safeAddColumn("cms_settings", "adminNotificationEmails", "TEXT");
-            app.log.info("Migrated cms_settings to include siteDomain, appearance, global layout, comments, and Postmark columns.");
-            
-            // Migrate cms_analytics_events fields if table already existed without new parameters
-            try {
-              await safeAddColumn("cms_analytics_events", "countryCode", "VARCHAR(255)");
-              await safeAddColumn("cms_analytics_events", "conversionName", "VARCHAR(255)");
-              await safeAddColumn("cms_analytics_events", "timestamp", "VARCHAR(255)");
-              app.log.info("Migrated cms_analytics_events schema to include countryCode, conversionName, and timestamp columns.");
-            } catch (aErr: any) {
-              app.log.warn(`Analytics table migration warning: ${aErr.message}`);
-            }
-
-            // Rename/add columns to support replacement of GrapesJS & ensure full schema
-            try {
-              await safeAddColumn("cms_pages", "projectId", "VARCHAR(255)");
-              await safeAddColumn("cms_pages", "slug", "VARCHAR(255)");
-              await safeAddColumn("cms_pages", "title", "VARCHAR(255)");
-              await safeAddColumn("cms_pages", "layoutHtml", "TEXT");
-              await safeAddColumn("cms_pages", "layoutCss", "TEXT");
-              await safeAddColumn("cms_pages", "layoutComponents", "JSONB");
-              await safeAddColumn("cms_pages", "layoutStyles", "JSONB");
-              await safeAddColumn("cms_pages", "seoMetadata", "JSONB");
-              await safeAddColumn("cms_pages", "isPublished", "BOOLEAN DEFAULT false");
-              await safeAddColumn("cms_pages", "hasUnpublishedChanges", "BOOLEAN DEFAULT false");
-              await safeAddColumn("cms_pages", "createdAt", "VARCHAR(255)");
-              await safeAddColumn("cms_pages", "updatedAt", "VARCHAR(255)");
-
-              // Migrate existing legacy data securely if present
-              await (database as any).executeSQL(`
-                UPDATE "cms_pages"
-                SET 
-                  "layoutHtml" = COALESCE("layoutHtml", "grapesHtml"),
-                  "layoutCss" = COALESCE("layoutCss", "grapesCss"),
-                  "layoutComponents" = COALESCE("layoutComponents", "grapesComponents"),
-                  "layoutStyles" = COALESCE("layoutStyles", "grapesStyles")
-                WHERE "layoutHtml" IS NULL AND "grapesHtml" IS NOT NULL
-              `);
-              app.log.info("Migrated cms_pages to include custom layout and components columns.");
-            } catch (pErr: any) {
-              app.log.warn(`Pages table column migration warning: ${pErr.message}`);
-            }
-            // Migrate cms_posts to include tags TEXT column if table already existed
-            try {
-              await safeAddColumn("cms_posts", "tags", "TEXT");
-              await safeAddColumn("cms_posts", "hasUnpublishedChanges", "BOOLEAN DEFAULT false");
-              await safeAddColumn("cms_posts", "publishedTitle", "VARCHAR(255)");
-              await safeAddColumn("cms_posts", "publishedContent", "TEXT");
-              await safeAddColumn("cms_posts", "publishedExcerpt", "TEXT");
-              await safeAddColumn("cms_posts", "publishedTags", "TEXT");
-              await safeAddColumn("cms_posts", "publishedFeatureImage", "TEXT");
-              await safeAddColumn("cms_posts", "publishedSeoMetadata", "JSONB");
-              await safeAddColumn("cms_posts", "areCommentsEnabled", "BOOLEAN DEFAULT true");
-              await safeAddColumn("cms_posts", "author", "VARCHAR(255)");
-              await safeAddColumn("cms_posts", "publishedAuthor", "VARCHAR(255)");
-              app.log.info("Migrated cms_posts schema to include tags, draft/published copy, comments, and author columns.");
-            } catch (postErr: any) {
-              app.log.warn(`Posts table column migration warning: ${postErr.message}`);
-            }
-
-            // Migrate cms_products columns if table already existed
-            try {
-              await safeAddColumn("cms_products", "projectId", "VARCHAR(255)");
-              await safeAddColumn("cms_products", "slug", "VARCHAR(255)");
-              await safeAddColumn("cms_products", "name", "VARCHAR(255)");
-              await safeAddColumn("cms_products", "description", "TEXT");
-              await safeAddColumn("cms_products", "priceCents", "INTEGER");
-              await safeAddColumn("cms_products", "stripePriceId", "VARCHAR(255)");
-              await safeAddColumn("cms_products", "stripeProductId", "VARCHAR(255)");
-              await safeAddColumn("cms_products", "images", "JSONB");
-              await safeAddColumn("cms_products", "affiliateLinks", "JSONB");
-              await safeAddColumn("cms_products", "category", "VARCHAR(255)");
-              await safeAddColumn("cms_products", "sku", "VARCHAR(255)");
-              await safeAddColumn("cms_products", "inStock", "BOOLEAN DEFAULT true");
-              await safeAddColumn("cms_products", "stockQuantity", "INTEGER");
-              await safeAddColumn("cms_products", "limitPerOrder", "INTEGER");
-              await safeAddColumn("cms_products", "customOrderFields", "JSONB");
-              await safeAddColumn("cms_products", "isPhysical", "BOOLEAN DEFAULT true");
-              await safeAddColumn("cms_products", "shippingDetails", "JSONB");
-              await safeAddColumn("cms_products", "addOnProductIds", "JSONB");
-              await safeAddColumn("cms_products", "createdAt", "VARCHAR(255)");
-              await safeAddColumn("cms_products", "updatedAt", "VARCHAR(255)");
-              app.log.info("Migrated cms_products schema to include extended product catalog fields.");
-            } catch (prodErr: any) {
-              app.log.warn(`Products table column migration warning: ${prodErr.message}`);
-            }
-
-            // Migrate cms_purchases columns for order fulfillment and tracking
-            try {
-              await safeAddColumn("cms_purchases", "projectId", "VARCHAR(255)");
-              await safeAddColumn("cms_purchases", "productId", "VARCHAR(255)");
-              await safeAddColumn("cms_purchases", "stripeSessionId", "VARCHAR(255)");
-              await safeAddColumn("cms_purchases", "customerEmail", "VARCHAR(255)");
-              await safeAddColumn("cms_purchases", "customerName", "VARCHAR(255)");
-              await safeAddColumn("cms_purchases", "amountTotalCents", "INTEGER");
-              await safeAddColumn("cms_purchases", "status", "VARCHAR(50)");
-              await safeAddColumn("cms_purchases", "fulfillmentStatus", "VARCHAR(50) DEFAULT 'unfulfilled'");
-              await safeAddColumn("cms_purchases", "trackingNumber", "VARCHAR(255)");
-              await safeAddColumn("cms_purchases", "carrier", "VARCHAR(100)");
-              await safeAddColumn("cms_purchases", "trackingUrl", "TEXT");
-              await safeAddColumn("cms_purchases", "shippingAddress", "JSONB");
-              await safeAddColumn("cms_purchases", "items", "JSONB");
-              await safeAddColumn("cms_purchases", "notes", "TEXT");
-              await safeAddColumn("cms_purchases", "shippedAt", "VARCHAR(255)");
-              await safeAddColumn("cms_purchases", "createdAt", "VARCHAR(255)");
-              await safeAddColumn("cms_purchases", "updatedAt", "VARCHAR(255)");
-              app.log.info("Migrated cms_purchases schema to include shipping address, tracking, and order items.");
-            } catch (purchErr: any) {
-              app.log.warn(`Purchases table column migration warning: ${purchErr.message}`);
-            }
-          }
-        } catch (mErr: any) {
-          app.log.warn(`Appearance column migration warning: ${mErr.message}`);
-        }
-
-        app.log.info("Database and tables successfully initialized.");
         await rebuildBlogSite().catch((err: any) => {
           app.log.error(err, "Failed to rebuild blog site on startup");
         });
       } else {
-        app.log.warn("Database initialization helper not available on SDK.");
+        app.log.warn("Database migrate() helper not available on SDK.");
       }
     } catch (err: any) {
       app.log.error(err, "Swiftbase SDK Service Login or Database Init failed");
@@ -477,8 +129,7 @@ async function start() {
       }
       
       // Fetch the compiled page directly from the storage bucket!
-      const endpoint = `${(process.env.SWIFTBASE_URL || process.env.SWIFTBASE_API_URL || "https://api.swiftbase.io").replace(/\/$/, "")}/storage`;
-      const storage = new Storage({ bucket: process.env.SWIFTBASE_STORAGE_BUCKET!, endpoint });
+      const storage = await getStorage();
       const targetKey = slug === "home" ? "index.html" : `${slug}/index.html`;
       
       try {
@@ -560,11 +211,30 @@ async function start() {
     return servePage(request, reply, "home");
   });
 
+  const resizedAssetCache = new Map<string, { buffer: Buffer; contentType: string }>();
+
   app.get("/assets/:key", async (request: any, reply) => {
     try {
       const { key } = request.params;
-      const endpoint = `${(process.env.SWIFTBASE_URL || process.env.SWIFTBASE_API_URL || "https://api.swiftbase.io").replace(/\/$/, "")}/storage`;
-      const storage = new Storage({ bucket: process.env.SWIFTBASE_STORAGE_BUCKET!, endpoint });
+      const { w, h, thumb } = request.query || {};
+
+      let targetWidth = w ? parseInt(w, 10) : undefined;
+      let targetHeight = h ? parseInt(h, 10) : undefined;
+      if (thumb) {
+        targetWidth = targetWidth || 256;
+        targetHeight = targetHeight || 256;
+      }
+
+      // Check in-memory cache for dynamic resized variants
+      const cacheKey = `${key}_w${targetWidth || ''}_h${targetHeight || ''}`;
+      if (resizedAssetCache.has(cacheKey)) {
+        const cached = resizedAssetCache.get(cacheKey)!;
+        reply.raw.setHeader("Content-Type", cached.contentType);
+        reply.raw.setHeader("Cache-Control", "public, max-age=31536000, immutable");
+        return reply.send(cached.buffer);
+      }
+
+      const storage = await getStorage();
       const s3Res = await storage.getObject(`assets/${key}`);
       
       let contentType = "";
@@ -576,13 +246,54 @@ async function start() {
       else if (key.endsWith(".ico")) contentType = "image/x-icon";
       else contentType = s3Res.headers.get("Content-Type") || "application/octet-stream";
 
+      const rawArrayBuffer = await s3Res.arrayBuffer();
+      let buffer = Buffer.from(rawArrayBuffer);
+
+      // Perform dynamic resizing if dimension params are requested and format is raster image
+      const isRaster = /\.(jpe?g|png|webp)$/i.test(key) || /^image\/(jpeg|png|webp)/i.test(contentType);
+      if (isRaster && (targetWidth || targetHeight)) {
+        try {
+          const image = await Jimp.read(buffer);
+          const curW = image.width;
+          const curH = image.height;
+
+          let finalW = targetWidth;
+          let finalH = targetHeight;
+
+          // Preserve aspect ratio if only one dimension provided
+          if (finalW && !finalH) {
+            finalH = Math.round((curH * finalW) / curW) || 1;
+          } else if (finalH && !finalW) {
+            finalW = Math.round((curW * finalH) / curH) || 1;
+          } else if (finalW && finalH) {
+            // Proportional fit within target bounds
+            if (curW / curH > finalW / finalH) {
+              finalH = Math.round((curH * finalW) / curW) || 1;
+            } else {
+              finalW = Math.round((curW * finalH) / curH) || 1;
+            }
+          }
+
+          if (finalW && finalH && (finalW !== curW || finalH !== curH)) {
+            image.resize({ w: finalW, h: finalH });
+            const mime = contentType.includes("png") ? "image/png" : "image/jpeg";
+            buffer = Buffer.from(await image.getBuffer(mime));
+
+            // Keep cache size bounded
+            if (resizedAssetCache.size > 200) {
+              const firstKey = resizedAssetCache.keys().next().value;
+              if (firstKey) resizedAssetCache.delete(firstKey);
+            }
+            resizedAssetCache.set(cacheKey, { buffer, contentType });
+          }
+        } catch (resizeErr: any) {
+          request.log.warn(`Dynamic resize error for ${key}: ${resizeErr.message}`);
+        }
+      }
+
       reply.raw.setHeader("Content-Type", contentType);
-      reply.raw.setHeader("Cache-Control", "no-cache, no-store, must-revalidate");
-      reply.raw.setHeader("Pragma", "no-cache");
-      reply.raw.setHeader("Expires", "0");
-      
-      const buffer = await s3Res.arrayBuffer();
-      return reply.send(Buffer.from(buffer));
+      reply.raw.setHeader("Cache-Control", "public, max-age=86400");
+      return reply.send(buffer);
     } catch (err: any) {
       return reply.code(404).send("Asset Not Found");
     }
@@ -599,7 +310,7 @@ async function start() {
         return reply.code(404).send("Blog module is disabled");
       }
 
-      const storage = new Storage({ bucket: process.env.SWIFTBASE_STORAGE_BUCKET! });
+      const storage = await getStorage();
       let indexHtml: string;
       try {
         indexHtml = await storage.getObjectAsText("blog/index.html");
@@ -627,7 +338,7 @@ async function start() {
         return reply.code(404).send("Blog module is disabled");
       }
 
-      const storage = new Storage({ bucket: process.env.SWIFTBASE_STORAGE_BUCKET! });
+      const storage = await getStorage();
       const postHtml = await storage.getObjectAsText(`blog/${postSlug}/index.html`);
       reply.header("Content-Type", "text/html");
       return reply.send(postHtml);
@@ -647,7 +358,7 @@ async function start() {
         return reply.code(404).send("Store module is disabled");
       }
 
-      const storage = new Storage({ bucket: process.env.SWIFTBASE_STORAGE_BUCKET! });
+      const storage = await getStorage();
       let indexHtml: string;
       try {
         indexHtml = await storage.getObjectAsText("store/index.html");
@@ -675,7 +386,7 @@ async function start() {
         return reply.code(404).send("Store module is disabled");
       }
 
-      const storage = new Storage({ bucket: process.env.SWIFTBASE_STORAGE_BUCKET! });
+      const storage = await getStorage();
       const productHtml = await storage.getObjectAsText(`store/${productSlug}/index.html`);
       reply.header("Content-Type", "text/html");
       return reply.send(productHtml);

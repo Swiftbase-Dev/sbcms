@@ -1,5 +1,5 @@
 import { FastifyInstance, FastifyRequest, FastifyReply } from "fastify";
-import { search } from "swiftbase-admin-sdk";
+import { search } from "@swiftbaseio/admin-sdk";
 
 export function registerSearchRoutes(app: FastifyInstance) {
   app.get("/search", async (request: FastifyRequest, reply: FastifyReply) => {

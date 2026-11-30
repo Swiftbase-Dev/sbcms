@@ -3,7 +3,7 @@ import Fastify from "fastify";
 import { registerPageRoutes } from "../page.controller.js";
 
 // Mock the admin SDK
-vi.mock("swiftbase-admin-sdk", () => {
+vi.mock("@swiftbaseio/admin-sdk", () => {
   const mockExecute = vi.fn();
   const mockInsert = vi.fn().mockReturnValue({ execute: mockExecute });
   const mockWhere = vi.fn().mockReturnValue({
@@ -39,7 +39,7 @@ describe("Page Controller Endpoints", () => {
   });
 
   it("should fetch default settings when no configurations exist in DB", async () => {
-    const { db } = await import("swiftbase-admin-sdk");
+    const { db } = await import("@swiftbaseio/admin-sdk");
     const mockDb = db("cms");
     const mockExecute = mockDb("cms_settings").execute as any;
     mockExecute.mockResolvedValueOnce({ data: [] });
@@ -56,7 +56,7 @@ describe("Page Controller Endpoints", () => {
   });
 
   it("should handle page insertion and assign a unique id", async () => {
-    const { db } = await import("swiftbase-admin-sdk");
+    const { db } = await import("@swiftbaseio/admin-sdk");
     const mockDb = db("cms");
     const mockExecute = mockDb("cms_pages").insert({}).execute as any;
     mockExecute.mockResolvedValueOnce({ success: true });

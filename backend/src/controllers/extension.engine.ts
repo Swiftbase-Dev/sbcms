@@ -1,7 +1,8 @@
 import fs from "fs";
 import path from "path";
-import { Storage } from "swiftbase-admin-sdk";
+import { Storage } from "@swiftbaseio/admin-sdk";
 import type { ExtensionManifest, ExtensionPermission } from "swiftbase-cms-shared";
+import { getStorage } from "../storage.helper.js";
 
 export const SUPPORTED_PERMISSIONS: Record<ExtensionPermission, { title: string; description: string }> = {
   "storage:upload": {
@@ -26,11 +27,7 @@ export const SUPPORTED_PERMISSIONS: Record<ExtensionPermission, { title: string;
   },
 };
 
-function getStorageInstance() {
-  const bucket = process.env.SWIFTBASE_STORAGE_BUCKET || "swiftbase-cms-storage";
-  const endpoint = `${(process.env.SWIFTBASE_URL || process.env.SWIFTBASE_BASE_URL || process.env.SWIFTBASE_API_URL || "https://api.swiftbase.io").replace(/\/$/, "")}/storage`;
-  return new Storage({ bucket, endpoint });
-}
+
 
 
 /**
@@ -266,7 +263,7 @@ export async function fetchGitManifest(gitUrl: string, ref = "main"): Promise<{
  * Upload extension files and manifest to Object Storage.
  */
 export async function installExtensionBundle(manifest: ExtensionManifest, files: Record<string, Buffer | string> = {}): Promise<void> {
-  const storage = getStorageInstance();
+  const storage = await getStorage();
   const baseKey = `extensions/${manifest.id}`;
 
   // Always store manifest.json in the storage bucket
@@ -277,8 +274,13 @@ export async function installExtensionBundle(manifest: ExtensionManifest, files:
 
   // Upload any additional files (scripts, styles, assets)
   for (const [filename, content] of Object.entries(files)) {
+    // Sanitize path against directory traversal
+    const safeRelPath = path.normalize(filename).replace(/^(\.\.[\/\\])+/, "").replace(/^[\\\/]+/, "");
+    if (!safeRelPath || safeRelPath.startsWith("..")) {
+      continue;
+    }
     const buffer = Buffer.isBuffer(content) ? content : Buffer.from(content, "utf-8");
-    const ext = path.extname(filename).toLowerCase();
+    const ext = path.extname(safeRelPath).toLowerCase();
     const contentType = 
       ext === ".js" ? "application/javascript" :
       ext === ".css" ? "text/css" :
@@ -286,7 +288,7 @@ export async function installExtensionBundle(manifest: ExtensionManifest, files:
       ext === ".svg" ? "image/svg+xml" :
       "application/octet-stream";
 
-    await storage.putObject(`${baseKey}/${filename}`, buffer, { contentType });
+    await storage.putObject(`${baseKey}/${safeRelPath}`, buffer, { contentType });
   }
 }
 
@@ -294,7 +296,7 @@ export async function installExtensionBundle(manifest: ExtensionManifest, files:
  * Remove extension files from Object Storage.
  */
 export async function deleteExtensionBundle(extensionId: string): Promise<void> {
-  const storage = getStorageInstance();
+  const storage = await getStorage();
   const prefix = `extensions/${extensionId}/`;
 
   try {

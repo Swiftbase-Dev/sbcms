@@ -5,7 +5,7 @@ import { validateManifest, SUPPORTED_PERMISSIONS } from "../extension.engine.js"
 
 let inMemoryData: Record<string, any[]> = {};
 
-vi.mock("swiftbase-admin-sdk", () => {
+vi.mock("@swiftbaseio/admin-sdk", () => {
   const queryBuilder = (tableName: string) => {
     let whereClause: any = null;
     return {
